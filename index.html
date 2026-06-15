@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Apex Ventures — VC Simulator</title>
+<style>
+  :root{ --ink:#0e1320; --panel:#161d2e; --line:#2a3650; --muted:#8a97ad; --txt:#e8edf6; --gold:#f2c14e; --teal:#5fd3c4; --good:#54d488; --bad:#f0766a; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:var(--ink); color:var(--txt); font-family:Inter,system-ui,-apple-system,sans-serif; overflow:hidden; }
+  #wrap{ position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
+  #game{ position:relative; width:min(100vw,1000px); aspect-ratio:3/2; }
+  canvas{ width:100%; height:100%; display:block; image-rendering:pixelated; border-radius:12px; background:#cdd6e2; }
+  #hud{ position:absolute; top:10px; left:10px; right:10px; display:flex; gap:8px; flex-wrap:wrap; pointer-events:none; }
+  .stat{ background:rgba(14,19,32,.82); border:1px solid var(--line); border-radius:9px; padding:6px 11px; font-size:12px; line-height:1.25; }
+  .stat b{ font-size:15px; font-family:ui-monospace,monospace; } .stat span{ color:var(--muted); }
+  #upBtn{ position:absolute; left:12px; bottom:14px; background:var(--gold); color:#1a1205; border:none; border-radius:10px; padding:9px 16px; font-weight:800; font-size:14px; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.35); display:flex; gap:7px; align-items:center; }
+  #prompt{ position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(14,19,32,.9); border:1px solid var(--gold); color:var(--gold); padding:7px 14px; border-radius:9px; font-size:13px; font-weight:700; display:none; }
+  kbd{ background:#2a3650; border-radius:4px; padding:1px 6px; font-family:ui-monospace,monospace; color:#fff; }
+  #toasts{ position:absolute; right:10px; bottom:14px; display:flex; flex-direction:column; gap:6px; align-items:flex-end; pointer-events:none; max-width:58%; }
+  .toast{ background:rgba(14,19,32,.92); border:1px solid var(--line); border-left:3px solid var(--teal); border-radius:8px; padding:8px 12px; font-size:12px; animation:slide .3s ease; }
+  .toast.good{ border-left-color:var(--good); } .toast.bad{ border-left-color:var(--bad); } .toast.big{ border-left-color:var(--gold); font-weight:700; }
+  @keyframes slide{ from{ opacity:0; transform:translateX(12px);} }
+  #modal{ position:absolute; inset:0; background:rgba(6,10,18,.72); display:none; align-items:center; justify-content:center; padding:18px; }
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:16px; width:100%; max-width:500px; max-height:88%; overflow:auto; padding:18px; }
+  .card h2{ margin:0 0 3px; font-size:18px; } .card .sub{ color:var(--muted); font-size:12px; margin-bottom:14px; }
+  .row{ display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--ink); border:1px solid var(--line); border-radius:11px; padding:11px 13px; margin-bottom:9px; }
+  .row .nm{ font-weight:700; font-size:14px; } .row .meta{ color:var(--muted); font-size:11.5px; margin-top:2px; }
+  .btn{ border:none; border-radius:9px; padding:9px 14px; font-weight:800; font-size:13px; cursor:pointer; }
+  .btn.go{ background:var(--gold); color:#1a1205; } .btn.alt{ background:#2a3650; color:#fff; }
+  .btn.gd{ background:var(--good); color:#06210f; } .btn.ipo{ background:var(--teal); color:#062420; }
+  .btn:disabled{ opacity:.4; cursor:not-allowed; }
+  .x{ float:right; background:none; border:none; color:var(--muted); cursor:pointer; font-size:18px; }
+  .tag{ font-size:10px; font-weight:800; border-radius:5px; padding:1px 6px; }
+  .pill{ font-size:11px; color:var(--muted); } .empty{ color:var(--muted); font-size:13px; text-align:center; padding:18px 0; }
+  .stars{ color:var(--gold); letter-spacing:1px; }
+  .sec{ font-size:11px; font-weight:800; letter-spacing:1px; color:var(--muted); text-transform:uppercase; margin:14px 0 7px; }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="game">
+  <canvas id="cv" width="900" height="600"></canvas>
+  <div id="hud">
+    <div class="stat"><span>FUND CAPITAL</span><br><b id="hCap">$10.0M</b></div>
+    <div class="stat"><span>ACTIVE DEALS</span><br><b id="hDeals">0/3</b></div>
+    <div class="stat"><span>EXITS BANKED</span><br><b id="hExits">$0</b></div>
+    <div class="stat"><span>DEAL SIZE</span><br><b id="hScale">1.0×</b></div>
+    <div class="stat"><span>DAY</span><br><b id="hDay">1</b></div>
+    <div class="stat"><span>TEAM</span><br><b id="hTeam">1 partner</b></div>
+  </div>
+  <button id="upBtn">⚙ Upgrades</button>
+  <div id="prompt"></div><div id="toasts"></div>
+  <div id="modal"><div class="card" id="card"></div></div>
+</div></div>
+
+<script>
+/* ===================== APEX VENTURES — VC simulator ===================== */
+const CFG = { startCapital:10_000_000, baseSlots:3, dayLength:75, speed:2.3, failPerDay:0.045 };
+const SECTORS=["AI infra","Fintech","Climate","Biotech","Dev tools","Robotics","Space","Consumer","Security","Health"];
+const PREFIX=["Nimbus","Quanta","Hearth","Volt","Cobalt","Lumen","Strato","Kestrel","Forge","Mesa","Orbit","Pylon","Vesper","Atlas","Drift"];
+const SUFFIX=["Labs","AI","Systems","Bio","Works","Dynamics","Robotics","Health","Cloud","Energy"];
+const FFIRST=["Ada","Kai","Mara","Devon","Ines","Tomas","Priya","Noor","Eli","Wren","Sol","Jun","Rafa","Lena","Cyrus"];
+const FLAST=["Okafor","Chen","Rossi","Patel","Haddad","Nguyen","Silva","Park","Reyes","Volkov","Adeyemi","Costa","Khan","Mensah"];
+
+/* ---------- sprite: business attire (suit + white collar + tie) ---------- */
+const SPRITE=[
+  "..HHHH..",".HHHHHH.",".HSSSSH.",".SSSSSS.",".SESSES.",".SSSSSS.",
+  "..AWWA..",".ABWWBA.",".ABTTBA.",".BBBBBB.",".PP..PP.",".PP..PP."];
+function drawSprite(ctx,cx,cy,pal,facing,frame){ const px=3,w=8*px,h=12*px; let x0=Math.round(cx-w/2),y0=Math.round(cy-h/2); if(frame)y0-=1;
+  for(let r=0;r<12;r++)for(let c=0;c<8;c++){ let ch=SPRITE[r][facing==="left"?7-c:c]; if(facing==="up"&&ch==="E")ch="S"; let col=pal[ch]; if(!col)continue; ctx.fillStyle=col; ctx.fillRect(x0+c*px,y0+r*px,px,px); }
+  ctx.fillStyle="rgba(0,0,0,.12)"; ctx.fillRect(x0+px,y0+h,w-2*px,2); }
+function randPal(){ const hair=["#2a1d14","#4a3422","#6b4f2a","#1a1a22","#7a3b2a","#c9a23a"]; const skin=["#f0c9a3","#e0a878","#c98a5a","#a96b3e","#f4d6b8"];
+  const suits=["#1a1d24","#1f2a44","#2e3340","#222b3d"]; const ties=["#8a2535","#1f3a5f","#3a3f4a","#b8862f","#2b5f4a"];
+  const s=skin[(Math.random()*skin.length)|0]; const suit=suits[(Math.random()*suits.length)|0];
+  return {H:hair[(Math.random()*hair.length)|0],S:s,E:"#1a1a1a",A:suit,B:suit,W:"#eef1f5",T:ties[(Math.random()*ties.length)|0],P:"#222730"}; }
+const PAL_PLAYER={H:"#3a2a1f",S:"#f0c9a3",E:"#1a1a1a",A:"#1f2a44",B:"#1f2a44",W:"#eef1f5",T:"#5fd3c4",P:"#222730"};
+const PARTNER_PAL={H:"#1a1a22",S:"#e0a878",E:"#1a1a1a",A:"#16181f",B:"#16181f",W:"#eef1f5",T:"#b8862f",P:"#1a1d22"};
+
+/* ---------- seat pools ---------- */
+const ANALYST_SEATS=[ {x:118,y:338},{x:182,y:338},{x:118,y:398},{x:182,y:398}, {x:398,y:338},{x:462,y:338},{x:398,y:398},{x:462,y:398} ];
+const PRINCIPAL_SEATS=[ {x:118,y:482},{x:182,y:482},{x:118,y:540},{x:182,y:540} ];
+const PARTNER_SEATS=[ {x:700,y:296},{x:700,y:461} ];
+const POD_BLOCKS=[ {x:100,y:322,w:100,h:100},{x:380,y:322,w:100,h:100},{x:100,y:466,w:100,h:100} ];
+
+/* ---------- map ---------- */
+const W=900,H=600;
+const walls=[
+  {x:0,y:60,w:W,h:14},{x:0,y:586,w:W,h:14},{x:0,y:60,w:14,h:540},{x:886,y:60,w:14,h:540},
+  {x:14,y:244,w:216,h:6},{x:320,y:244,w:234,h:6},
+  {x:554,y:74,w:6,h:170},
+  {x:614,y:74,w:6,h:56},{x:614,y:195,w:6,h:105},{x:614,y:360,w:6,h:100},{x:614,y:520,w:6,h:66},
+  {x:620,y:234,w:266,h:10},{x:620,y:399,w:266,h:10},
+  {x:150,y:138,w:250,h:76},                          // conference table
+  {x:650,y:150,w:100,h:38},{x:650,y:300,w:100,h:38},{x:650,y:465,w:100,h:38}, // office desks
+  ...POD_BLOCKS,
+  {x:360,y:262,w:160,h:26},                          // café
+  {x:400,y:470,w:120,h:22},{x:448,y:498,w:40,h:30},  // lounge
+];
+const inter=[
+  {id:"founder",x:275,y:176,r:130,label:"Hear the pitch"},
+  {id:"mydesk", x:700,y:200,r:84,label:"Review portfolio"},
+];
+const WP=[{x:285,y:430},{x:285,y:560},{x:350,y:300},{x:300,y:380},{x:60,y:430},{x:330,y:560}];
+const FOUNDER_SPAWN={x:285,y:575}, FOUNDER_DESK={x:275,y:228};
+
+/* ---------- state ---------- */
+const player={x:430,y:560,dir:"up",moving:false,step:0,stepT:0};
+const keys={};
+const S={ capital:CFG.startCapital,exits:0,peak:CFG.startCapital,day:1,dayT:0,slots:CFG.baseSlots,
+  analysts:0,principals:0,partners:0,status:0,staff:[],deals:[],pitch:null,founder:null,pitchCooldown:0,injectDone:false };
+let modal=null;
+
+/* ---------- helpers ---------- */
+const M=n=>{ if(n<0)return "-"+M(-n); if(n>=1e9)return "$"+(n/1e9).toFixed(2)+"B"; if(n>=1e6)return "$"+(n/1e6).toFixed(2)+"M"; if(n>=1e3)return "$"+(n/1e3).toFixed(0)+"K"; return "$"+Math.round(n); };
+const rnd=(a,b)=>a+Math.random()*(b-a); const pick=a=>a[(Math.random()*a.length)|0];
+const starStr=q=>{const n=Math.max(1,Math.round(q*5));return "★★★★★".slice(0,n)+"☆☆☆☆☆".slice(0,5-n);};
+const dealScale=()=>1+Math.floor(S.exits/20e6)*0.4;
+function newPitch(){ const baseQ=0.26+S.status*0.05+S.analysts*0.022+S.principals*0.04+S.partners*0.06;
+  const q=Math.min(0.97,Math.max(0.12,baseQ+rnd(-0.22,0.32))); const tier=0.5+q;
+  const check=Math.round(rnd(0.5,2.6)*tier*1e6*dealScale()/1e5)*1e5;
+  return { id:Math.random().toString(36).slice(2,7), name:pick(PREFIX)+" "+pick(SUFFIX), founder:pick(FFIRST)+" "+pick(FLAST), sector:pick(SECTORS), quality:q, check, equity:Math.round(rnd(8,22)), mature:Math.round(rnd(3,6)) }; }
+function spawnFounder(){ S.pitch=newPitch(); S.founder={ x:FOUNDER_SPAWN.x,y:FOUNDER_SPAWN.y,pal:randPal(),dir:"up",state:"entering",step:0,stepT:0 }; }
+function invest(p){ if(S.capital<p.check||S.deals.length>=S.slots)return; S.capital-=p.check;
+  S.deals.push({...p,invested:p.check,born:S.day,state:"growing",followNeeded:false,followAmt:0,followDone:false,offer:0,ipoDay:0});
+  toast(`Invested ${M(p.check)} in ${p.name}`,"good"); leaveFounder(); if(modal==="pitch")closeModal(); }
+function leaveFounder(){ S.pitch=null; if(S.founder)S.founder.state="leaving"; }
+function tickDay(){ S.day++;
+  for(const d of S.deals){
+    if(d.state==="growing"){
+      if(Math.random()<CFG.failPerDay*(1.2-d.quality)){ d.state="failed"; toast(`${d.name} shut down — ${M(d.invested)} lost`,"bad"); continue; }
+      const mid=d.born+d.mature*0.5;
+      if(!d.followDone&&!d.followNeeded&&S.day>=mid&&Math.random()<0.5){ d.followNeeded=true; d.followAmt=Math.round(d.invested*rnd(0.4,0.9)/1e5)*1e5; toast(`${d.name} is raising a follow-on round`); }
+      if(S.day>=d.born+d.mature){ d.state="exit"; const boost=d.followDone?0.5:0; d.offer=+(1.4+d.quality*3+boost+rnd(-0.3,0.6)).toFixed(2); toast(`${d.name} has an acquisition offer (${d.offer}×) — head to your office`); }
+    } else if(d.state==="ipoWait"&&S.day>=d.ipoDay){
+      const p=0.22+d.quality*0.5+(d.followDone?0.12:0);
+      if(Math.random()<p){ const mult=+(5+d.quality*13+rnd(0,4)).toFixed(1); const ret=d.invested*mult; S.capital+=ret; S.exits+=ret; d.state="exited"; d.result=`IPO ${mult}×`; toast(`🚀 ${d.name} IPO'd at ${mult}× — +${M(ret)}`,"good"); }
+      else { const mult=+rnd(0,1.1).toFixed(2); const ret=d.invested*mult; S.capital+=ret; S.exits+=ret; d.state="exited"; d.result=`flopped ${mult}×`; toast(`${d.name} IPO flopped at ${mult}× — +${M(ret)}`,"bad"); }
+    }
+  }
+  S.deals=S.deals.filter(d=>!((d.state==="failed"||d.state==="exited")&&S.day-d.born>d.mature+6));
+}
+function acceptOffer(d){ const ret=d.invested*d.offer; S.capital+=ret; S.exits+=ret; d.state="exited"; d.result=`acq ${d.offer}×`; toast(`${d.name} acquired at ${d.offer}× — +${M(ret)}`,"good"); if(modal==="portfolio")openPortfolio(); }
+function holdForIPO(d){ d.state="ipoWait"; d.ipoDay=S.day+Math.round(rnd(2,4)); toast(`Holding ${d.name} for an IPO — high risk, high reward`); if(modal==="portfolio")openPortfolio(); }
+function fundFollowOn(d){ if(S.capital<d.followAmt)return; S.capital-=d.followAmt; d.invested+=d.followAmt; d.followDone=true; d.followNeeded=false; d.quality=Math.min(0.97,d.quality+0.08); toast(`Backed ${d.name}'s follow-on (${M(d.followAmt)})`,"good"); if(modal==="portfolio")openPortfolio(); }
+
+/* ---------- staff ---------- */
+function addStaff(role){ let seat;
+  if(role==="analyst") seat=ANALYST_SEATS[S.analysts]; else if(role==="principal") seat=PRINCIPAL_SEATS[S.principals]; else seat=PARTNER_SEATS[S.partners];
+  const pal=role==="partner"?{...PARTNER_PAL}:randPal();
+  S.staff.push({ role,x:seat.x,y:seat.y,hx:seat.x,hy:seat.y,pal,dir:"down",state:role==="partner"?"office":"sit",timer:rnd(4,16),target:null,step:0,stepT:0 }); }
+const upCost={ analyst:()=>Math.round(1.4e6*Math.pow(1.65,S.analysts)), principal:()=>Math.round(4e6*Math.pow(1.7,S.principals)), status:()=>Math.round(2e6*Math.pow(1.8,S.status)), slot:()=>Math.round(2.2e6*Math.pow(1.75,S.slots-CFG.baseSlots)), partner:()=>S.partners===0?12e6:30e6 };
+function partnerUnlocked(){ return S.partners<2 && S.peak>=(S.partners===0?25e6:50e6); }
+function buy(k){
+  if(k==="analyst"){ if(S.analysts>=8)return; const c=upCost.analyst(); if(S.capital<c)return; S.capital-=c; addStaff("analyst"); S.analysts++; }
+  else if(k==="principal"){ if(S.principals>=4)return; const c=upCost.principal(); if(S.capital<c)return; S.capital-=c; addStaff("principal"); S.principals++; }
+  else if(k==="status"){ const c=upCost.status(); if(S.capital<c)return; S.capital-=c; S.status++; }
+  else if(k==="slot"){ const c=upCost.slot(); if(S.capital<c)return; S.capital-=c; S.slots++; }
+  else if(k==="partner"){ if(!partnerUnlocked())return; const c=upCost.partner(); if(S.capital<c)return; S.capital-=c; addStaff("partner"); S.partners++; S.slots+=2; toast("Hired a General Partner — bigger book unlocked","big"); }
+  toast(`Upgraded: ${k}`,"good"); openUpgrades();
+}
+
+/* ---------- modals ---------- */
+const modalEl=document.getElementById("modal"),cardEl=document.getElementById("card");
+function closeModal(){ modal=null; modalEl.style.display="none"; }
+function showModal(html){ cardEl.innerHTML=html; modalEl.style.display="flex"; }
+function openPitch(){ if(!S.pitch||!S.founder||S.founder.state!=="waiting"){ showModal(`<button class="x" onclick="closeModal()">✕</button><h2>Conference Room</h2><div class="sub">No founder is seated yet. A new one is on the way in.</div>`); modal="pitch"; return; }
+  modal="pitch"; const p=S.pitch; const scouted=S.analysts>0||S.principals>0;
+  showModal(`<button class="x" onclick="closeModal()">✕</button><h2>${p.name}</h2><div class="sub">${p.founder} · ${p.sector}</div>
+    <div class="row"><div><div class="nm">Raising ${M(p.check)}</div><div class="meta">for ${p.equity}% equity · ~${p.mature} days to first exit window</div></div>
+      <div style="text-align:right">${scouted?`<div class="stars">${starStr(p.quality)}</div><div class="meta">analyst rating</div>`:`<div class="pill">unscouted</div><div class="meta">hire an analyst<br>to rate deals</div>`}</div></div>
+    <div style="display:flex; gap:9px; margin-top:6px"><button class="btn go" ${S.capital<p.check||S.deals.length>=S.slots?"disabled":""} onclick="invest(curPitch())">${S.deals.length>=S.slots?"No open slots":"Invest "+M(p.check)}</button><button class="btn alt" onclick="passPitch()">Pass</button></div>
+    ${S.capital<p.check?`<div class="meta" style="margin-top:8px;color:var(--bad)">Not enough capital — wait for an exit.</div>`:""}`); }
+window.curPitch=()=>S.pitch;
+window.passPitch=()=>{ toast(`Passed on the deal`); leaveFounder(); closeModal(); };
+function openPortfolio(){ modal="portfolio";
+  const active=S.deals.filter(d=>!["exited","failed"].includes(d.state)); const done=S.deals.filter(d=>["exited","failed"].includes(d.state));
+  const rowFor=d=>{ let status="",actions="";
+    if(d.state==="growing"){ const prog=Math.min(1,(S.day-d.born)/d.mature); status=`<span class="tag" style="background:#23314d;color:#9fb3d6">growing ${Math.round(prog*100)}%</span>`; }
+    if(d.state==="exit"){ status=`<span class="tag" style="background:#3a2f12;color:var(--gold)">exit window</span>`; actions=`<button class="btn gd" onclick="acc('${d.id}')">Sell ${d.offer}×</button><button class="btn ipo" onclick="hold('${d.id}')">Hold for IPO</button>`; }
+    if(d.state==="ipoWait"){ status=`<span class="tag" style="background:#123a35;color:var(--teal)">filed for IPO</span>`; }
+    if(d.followNeeded){ actions+=`<button class="btn alt" onclick="foll('${d.id}')">Back follow-on ${M(d.followAmt)}</button>`; }
+    return `<div class="row"><div><div class="nm">${d.name} ${status}</div><div class="meta">${d.sector} · in for ${M(d.invested)}${(S.analysts||S.principals)?` · <span class="stars">${starStr(d.quality)}</span>`:""}</div></div><div style="display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end">${actions}</div></div>`; };
+  showModal(`<button class="x" onclick="closeModal()">✕</button><h2>Portfolio</h2><div class="sub">${active.length} active · capital ${M(S.capital)} · banked ${M(S.exits)}</div>
+    ${active.length?active.map(rowFor).join(""):`<div class="empty">No active investments. Go hear a pitch.</div>`}
+    ${done.length?`<div class="sec">Closed</div>`+done.slice(-4).map(d=>`<div class="row"><div><div class="nm">${d.name}</div><div class="meta">${d.state==="exited"?`exited — ${d.result}`:"failed — total loss"}</div></div><div style="color:${d.state==="exited"?"var(--good)":"var(--bad)"};font-weight:800">${d.state==="exited"?"✓":"✕"}</div></div>`).join(""):""}`); }
+window.acc=id=>{const d=S.deals.find(x=>x.id===id);if(d)acceptOffer(d);};
+window.hold=id=>{const d=S.deals.find(x=>x.id===id);if(d)holdForIPO(d);};
+window.foll=id=>{const d=S.deals.find(x=>x.id===id);if(d)fundFollowOn(d);};
+function openUpgrades(){ modal="upgrades";
+  const r=(k,name,desc,cur,ok,label)=>`<div class="row"><div><div class="nm">${name} <span class="pill">· ${cur}</span></div><div class="meta">${desc}</div></div><button class="btn go" ${ok?"":"disabled"} onclick="buy('${k}')">${label}</button></div>`;
+  const aMax=S.analysts>=8, pMax=S.principals>=4; const partnerLabel=S.partners>=2?"Max":(partnerUnlocked()?M(upCost.partner()):`Unlock at ${S.partners===0?"$25M":"$50M"}`);
+  showModal(`<button class="x" onclick="closeModal()">✕</button><h2>Firm Upgrades</h2><div class="sub">Capital ${M(S.capital)} · fund peak ${M(S.peak)}</div>
+    <div class="sec">Hire talent</div>
+    ${r("analyst","Analyst","Rates deals · lifts deal flow",`${S.analysts}/8`,!aMax&&S.capital>=upCost.analyst(),aMax?"Max":M(upCost.analyst()))}
+    ${r("principal","Principal","Sources stronger deals",`${S.principals}/4`,!pMax&&S.capital>=upCost.principal(),pMax?"Max":M(upCost.principal()))}
+    ${r("partner","General Partner","Office + bigger book (+2 slots, quality)",`${S.partners}/2`,partnerUnlocked()&&S.capital>=upCost.partner(),partnerLabel)}
+    <div class="sec">Grow the firm</div>
+    ${r("status","Firm Status","Higher reputation → better, bigger deals",`tier ${S.status+1}`,S.capital>=upCost.status(),M(upCost.status()))}
+    ${r("slot","Deal Slot","+1 concurrent investment",`${S.slots} slots`,S.capital>=upCost.slot(),M(upCost.slot()))}
+    <div class="meta" style="margin-top:10px">Bigger deal sizes unlock every $20M in exits — currently ${dealScale().toFixed(1)}×.</div>`); }
+window.buy=buy; document.getElementById("upBtn").onclick=()=>openUpgrades();
+
+/* ---------- input ---------- */
+addEventListener("keydown",e=>{ const k=e.key.toLowerCase();
+  if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k))e.preventDefault();
+  if(k==="escape"){ if(modal)closeModal(); return; }
+  if(k==="u"){ if(!modal)openUpgrades(); return; }
+  if(k==="e"){ if(modal)return; tryInteract(); return; } keys[k]=true; });
+addEventListener("keyup",e=>{ keys[e.key.toLowerCase()]=false; });
+function tryInteract(){ const t=nearest(); if(!t)return; if(t.id==="founder")openPitch(); else openPortfolio(); }
+function nearest(){ let best=null,bd=1e9; for(const it of inter){ const d=Math.hypot(player.x-it.x,player.y-it.y); if(d<it.r&&d<bd){bd=d;best=it;} } return best; }
+
+/* ---------- movement ---------- */
+function hit(x,y){ const pw=18,ph=20; for(const w of walls){ if(x-pw/2<w.x+w.w&&x+pw/2>w.x&&y-ph/2<w.y+w.h&&y+ph/2>w.y)return true; } if(x<20||x>W-20||y<78||y>H-22)return true; return false; }
+function agentMove(a,tx,ty,sp){ const dx=tx-a.x,dy=ty-a.y,dist=Math.hypot(dx,dy); if(dist<1.6)return true; a.x+=dx/dist*sp; a.y+=dy/dist*sp; a.dir=Math.abs(dx)>Math.abs(dy)?(dx<0?"left":"right"):(dy<0?"up":"down"); a.stepT+=0.016; if(a.stepT>0.16){ a.stepT=0; a.step^=1; } return false; }
+function updateStaff(dt){ for(const a of S.staff){ if(a.role==="partner")continue;
+  if(a.state==="sit"){ a.timer-=dt; if(a.timer<=0){ a.target=pick(WP); a.state="toWP"; } a.dir="down"; }
+  else if(a.state==="toWP"){ if(agentMove(a,a.target.x,a.target.y,1.15)){ a.state="pause"; a.timer=rnd(2,5); } }
+  else if(a.state==="pause"){ a.timer-=dt; if(a.timer<=0)a.state="toHome"; }
+  else if(a.state==="toHome"){ if(agentMove(a,a.hx,a.hy,1.15)){ a.state="sit"; a.timer=rnd(6,16); a.step=0; } }
+}}
+function updateFounder(dt){ const f=S.founder; if(!f)return;
+  if(f.state==="entering"){ if(agentMove(f,FOUNDER_DESK.x,FOUNDER_DESK.y,1.7)){ f.state="waiting"; f.dir="down"; } }
+  else if(f.state==="leaving"){ if(agentMove(f,FOUNDER_SPAWN.x,FOUNDER_SPAWN.y,1.9)){ S.founder=null; S.pitchCooldown=3; } } }
+function update(dt){
+  S.dayT+=dt; if(S.dayT>=CFG.dayLength){ S.dayT-=CFG.dayLength; tickDay(); }
+  S.peak=Math.max(S.peak,S.capital);
+  if(!S.injectDone&&S.peak>=100e6){ S.injectDone=true; S.capital+=250e6; toast("💰 Institutional investor injects $250M into the fund!","big"); }
+  if(!S.founder&&S.pitchCooldown<=0) spawnFounder();
+  if(S.pitchCooldown>0)S.pitchCooldown-=dt;
+  updateFounder(dt);
+  if(modal){ player.moving=false; return; }
+  updateStaff(dt);
+  let dx=0,dy=0;
+  if(keys["w"]||keys["arrowup"])dy-=1; if(keys["s"]||keys["arrowdown"])dy+=1; if(keys["a"]||keys["arrowleft"])dx-=1; if(keys["d"]||keys["arrowright"])dx+=1;
+  player.moving=dx||dy;
+  if(player.moving){ const len=Math.hypot(dx,dy)||1; dx/=len; dy/=len; const sp=CFG.speed;
+    if(!hit(player.x+dx*sp,player.y))player.x+=dx*sp; if(!hit(player.x,player.y+dy*sp))player.y+=dy*sp;
+    if(Math.abs(dx)>Math.abs(dy))player.dir=dx<0?"left":"right"; else player.dir=dy<0?"up":"down";
+    player.stepT+=dt; if(player.stepT>0.16){ player.stepT=0; player.step^=1; } } else player.step=0;
+}
+
+/* ---------- static sunset skyline ---------- */
+function makeSkyline(x0,w,base){ const b=[]; let x=x0; const cols=["#43395f","#52466a","#5e4a66","#3a3354","#4b3f63"];
+  while(x<x0+w){ const bw=16+Math.random()*26; const bh=22+Math.random()*(base-26); b.push({x,w:bw,h:bh,col:cols[(Math.random()*cols.length)|0]}); x+=bw+3+Math.random()*5; } return b; }
+const SKY_CONF=makeSkyline(26,505,40), SKY_OFFICE=makeSkyline(632,240,40);
+function drawSkyline(bx,by,bw,bh,buildings){ ctx.save(); ctx.beginPath(); ctx.rect(bx,by,bw,bh); ctx.clip();
+  const g=ctx.createLinearGradient(0,by,0,by+bh); g.addColorStop(0,"#3b2f63"); g.addColorStop(.5,"#e0673f"); g.addColorStop(1,"#f3b56a"); ctx.fillStyle=g; ctx.fillRect(bx,by,bw,bh);
+  const sx=bx+bw*0.72, sy=by+bh*0.7; for(let i=3;i>=1;i--){ ctx.fillStyle=`rgba(255,214,150,${0.16*i/3+0.08})`; ctx.beginPath(); ctx.arc(sx,sy,8+i*7,0,7); ctx.fill(); }
+  ctx.fillStyle="#ffe6b0"; ctx.beginPath(); ctx.arc(sx,sy,9,0,7); ctx.fill();
+  const ground=by+bh; for(const b of buildings){ ctx.fillStyle=b.col; ctx.fillRect(b.x,ground-b.h,b.w,b.h);
+    for(let wy=ground-b.h+4; wy<ground-3; wy+=7) for(let wx=b.x+3; wx<b.x+b.w-3; wx+=6){ ctx.fillStyle=((wx+wy)%11<6)?"#ffcf7a":"#5b4f74"; ctx.fillRect(wx,wy,3,3); } }
+  ctx.restore(); ctx.strokeStyle="#cfd7e2"; ctx.lineWidth=5; ctx.strokeRect(bx,by,bw,bh); ctx.fillStyle="#cfd7e2"; ctx.fillRect(bx+bw/2-2,by,4,bh); }
+
+/* ---------- render helpers ---------- */
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d"); ctx.imageSmoothingEnabled=false;
+function rrect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function shadow(x,y,w,h){ ctx.fillStyle="rgba(20,28,45,.20)"; rrect(x+4,y+6,w,h,8); ctx.fill(); }
+function baseShadow(x,y,w){ ctx.fillStyle="rgba(20,28,45,.22)"; rrect(x-2,y,w+4,7,4); ctx.fill(); } // ground contact under wall furniture
+function chair(cx,cy,back){ ctx.fillStyle="#3a4250"; rrect(cx-9,cy-9,18,18,4); ctx.fill(); ctx.fillStyle="#2c333f";
+  if(back==="up")rrect(cx-9,cy-12,18,5,3); else if(back==="down")rrect(cx-9,cy+7,18,5,3); else if(back==="left")rrect(cx-12,cy-9,5,18,3); else rrect(cx+7,cy-9,5,18,3); ctx.fill(); }
+function dualMonitors(cxm,topy){ ctx.fillStyle="#2c3440"; ctx.fillRect(cxm-26,topy,24,17); ctx.fillRect(cxm+2,topy,24,17);
+  ctx.fillStyle="#5fd3c4"; ctx.fillRect(cxm-23,topy+2,18,12); ctx.fillRect(cxm+5,topy+2,18,12); ctx.fillStyle="#3a4250"; ctx.fillRect(cxm-16,topy+17,4,3); ctx.fillRect(cxm+12,topy+17,4,3); }
+function glassSurface(x,y,w,h){ ctx.fillStyle="rgba(150,205,225,.22)"; rrect(x,y,w,h,6); ctx.fill(); ctx.strokeStyle="rgba(180,225,240,.5)"; ctx.lineWidth=1.5; ctx.stroke(); }
+function drawPlant(x,y){ ctx.fillStyle="rgba(20,28,45,.16)"; ctx.beginPath(); ctx.ellipse(x,y+15,12,5,0,0,7); ctx.fill();
+  ctx.fillStyle="#7a5a3a"; rrect(x-8,y+5,16,12,3); ctx.fill(); ctx.fillStyle="#caa06a"; rrect(x-8,y+5,16,4,2); ctx.fill();
+  ctx.fillStyle="#3f8a57"; ctx.beginPath(); ctx.ellipse(x,y-3,11,15,0,0,7); ctx.fill();
+  ctx.fillStyle="#4f9d69"; ctx.beginPath(); ctx.ellipse(x-5,y-5,6,11,-0.4,0,7); ctx.fill(); ctx.beginPath(); ctx.ellipse(x+5,y-5,6,11,0.4,0,7); ctx.fill(); }
+function roundTable(cx,cy,r,col){ ctx.fillStyle="rgba(20,28,45,.18)"; ctx.beginPath(); ctx.ellipse(cx+3,cy+5,r,r*0.8,0,0,7); ctx.fill(); ctx.fillStyle=col||"#8a5a3a"; ctx.beginPath(); ctx.ellipse(cx,cy,r,r*0.8,0,0,7); ctx.fill(); ctx.fillStyle="#9c6a46"; ctx.beginPath(); ctx.ellipse(cx,cy,r-5,r*0.8-4,0,0,7); ctx.fill(); }
+function bookshelf(x,y,w,h){ baseShadow(x,y+h,w); ctx.fillStyle="#6b4f33"; rrect(x,y,w,h,3); ctx.fill();
+  const cols=["#c0563f","#4a7fae","#5a9d6b","#caa23a","#7c6ab0"]; for(let sy=y+5; sy<y+h-6; sy+=15){ for(let bx=x+3; bx<x+w-4; bx+=5){ ctx.fillStyle=cols[Math.floor(bx*3+sy)%cols.length]; ctx.fillRect(bx,sy,4,11); } ctx.fillStyle="#4a3724"; ctx.fillRect(x+2,sy+12,w-4,2); } }
+
+/* big Apex rug, center of the main floor */
+function drawRug(){ const cx=285,cy=420,w=236,h=190;
+  ctx.fillStyle="rgba(20,28,45,.16)"; rrect(cx-w/2+5,cy-h/2+7,w,h,16); ctx.fill();
+  ctx.fillStyle="#22304a"; rrect(cx-w/2,cy-h/2,w,h,16); ctx.fill();
+  ctx.strokeStyle="#3a4f72"; ctx.lineWidth=6; rrect(cx-w/2+6,cy-h/2+6,w-12,h-12,12); ctx.stroke();
+  ctx.fillStyle="#cfa64e"; ctx.beginPath(); ctx.moveTo(cx,cy-50); ctx.lineTo(cx+40,cy+22); ctx.lineTo(cx+17,cy+22); ctx.lineTo(cx,cy-10); ctx.lineTo(cx-17,cy+22); ctx.lineTo(cx-40,cy+22); ctx.closePath(); ctx.fill();
+  ctx.fillStyle="#e8d49a"; ctx.font="bold 24px Inter"; ctx.textAlign="center"; ctx.fillText("APEX",cx,cy+50);
+  ctx.font="bold 9px Inter"; ctx.fillStyle="#9fb0c4"; ctx.fillText("V E N T U R E S",cx,cy+63); }
+
+/* office room: rug under desk, bookshelf, laptop desk, visitor chairs, plant */
+function officeRoom(ox,oy,ow,oh,deskTop){ const deskX=700;
+  ctx.fillStyle="#324a63"; rrect(ox+22,deskTop-10,ow-100,108,12); ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,.05)"; rrect(ox+32,deskTop-2,ow-120,92,8); ctx.fill();
+  bookshelf(ox+ow-30,oy+34,22,oh-78);
+  // laptop desk (grounded)
+  shadow(deskX-50,deskTop,100,38); glassSurface(deskX-50,deskTop,100,38);
+  ctx.fillStyle="#2c3440"; ctx.fillRect(deskX-16,deskTop+8,32,18); ctx.fillStyle="#5fd3c4"; ctx.fillRect(deskX-13,deskTop+11,26,12); ctx.fillStyle="#cfd6e0"; ctx.fillRect(deskX-14,deskTop+27,28,5);
+  ctx.fillStyle="#e2725b"; ctx.fillRect(deskX+30,deskTop+24,6,6);
+  // visitor chairs in front
+  chair(deskX-26,deskTop+62,"down"); chair(deskX+26,deskTop+62,"down");
+  drawPlant(ox+26,oy+oh-30);
+}
+
+function conferenceTable(){ const tx=150,ty=138,tw=250,th=76; shadow(tx,ty,tw,th); ctx.fillStyle="#8a5a3a"; rrect(tx,ty,tw,th,12); ctx.fill(); ctx.fillStyle="#9c6a46"; rrect(tx+8,ty+8,tw-16,th-16,8); ctx.fill();
+  const cols=[200,275,350];
+  for(const cx of cols){ ctx.fillStyle="#d9c9a8"; rrect(cx-15,ty+4,30,15,3); ctx.fill(); rrect(cx-15,ty+th-19,30,15,3); ctx.fill();
+    ctx.fillStyle="#5a4636"; ctx.fillRect(cx-12,ty+7,7,7); ctx.fillStyle="#7fb8e6"; ctx.fillRect(cx+4,ty+7,5,8);
+    ctx.fillStyle="#5a4636"; ctx.fillRect(cx-12,ty+th-15,7,7); ctx.fillStyle="#7fb8e6"; ctx.fillRect(cx+4,ty+th-15,5,8); }
+  ctx.fillStyle="#2c3440"; ctx.fillRect(232,ty+31,24,14); ctx.fillRect(300,ty+31,24,14); ctx.fillStyle="#5fd3c4"; ctx.fillRect(235,ty+33,18,10); ctx.fillRect(303,ty+33,18,10);
+  for(const cx of cols){ chair(cx,ty-13,"down"); chair(cx,ty+th+13,"up"); }
+  chair(tx-14,ty+th/2,"left"); chair(tx+tw+14,ty+th/2,"right");
+}
+
+function label(text,x,y){ ctx.fillStyle="#0b0d12"; ctx.font="bold 11px Inter"; ctx.textAlign="left"; ctx.fillText(text,x,y); }
+
+function draw(){
+  ctx.fillStyle="#cdd6e2"; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#c4cedb"; for(let y=250;y<H;y+=40)for(let x=14;x<554;x+=40)if(((x+y)/40)%2<1)ctx.fillRect(x,y,40,40);
+  drawRug();
+  // room floors
+  ctx.fillStyle="#c9b389"; ctx.fillRect(14,74,540,170); ctx.fillStyle="#b7a474"; for(let x=14;x<554;x+=26)ctx.fillRect(x,74,2,170);
+  ctx.fillStyle="#bcc6d3"; ctx.fillRect(560,74,54,512);
+  ctx.fillStyle="#9fb6c4"; ctx.fillRect(620,74,266,160); ctx.fillStyle="#a7bcc9"; ctx.fillRect(620,244,266,155); ctx.fillStyle="#9fb6c4"; ctx.fillRect(620,409,266,155);
+  // walls
+  ctx.fillStyle="#aab4c4"; ctx.fillRect(0,60,W,14);
+  for(const w of walls){ const isWall=(w.y===244&&w.h===6)||(w.x===554)||(w.x===614)||(w.y===234&&w.h===10)||(w.y===399&&w.h===10); if(isWall)ctx.fillRect(w.x,w.y,w.w,w.h); }
+  ctx.fillStyle="#dfe6ef"; ctx.fillRect(230,244,90,6); ctx.fillRect(614,130,6,65); ctx.fillRect(614,300,6,60); ctx.fillRect(614,460,6,60);
+  // windows (sunset) — narrower, near the top
+  drawSkyline(26,80,505,40,SKY_CONF); drawSkyline(632,96,240,40,SKY_OFFICE);
+  // black room labels
+  label("CONFERENCE ROOM",24,134);
+  label("MY OFFICE",634,88);            // above the window
+  label("PARTNER OFFICE",634,260);
+  label("PARTNER OFFICE",634,425);
+
+  conferenceTable();
+
+  // offices
+  officeRoom(620,74,266,160,150);
+  officeRoom(620,244,266,155,300);
+  officeRoom(620,409,266,155,465);
+
+  // café
+  const cafx=360,cafy=262,cafw=160; shadow(cafx,cafy,cafw,26); ctx.fillStyle="#6f5a44"; rrect(cafx,cafy,cafw,26,6); ctx.fill(); ctx.fillStyle="#d9dee6"; rrect(cafx,cafy,cafw,7,4); ctx.fill();
+  ctx.fillStyle="#2c3440"; ctx.fillRect(cafx+16,cafy-13,20,16); ctx.fillStyle="#5fd3c4"; ctx.fillRect(cafx+20,cafy-9,7,5); ctx.fillStyle="#e2725b"; ctx.fillRect(cafx+56,cafy-3,7,6); ctx.fillStyle="#5fa9d6"; ctx.fillRect(cafx+70,cafy-3,7,6);
+  ctx.fillStyle="#0b0d12"; ctx.font="bold 10px Inter"; ctx.textAlign="left"; ctx.fillText("CAFÉ",cafx+cafw-40,cafy+24);
+  // lounge
+  shadow(400,470,120,22); ctx.fillStyle="#5a6b86"; rrect(400,470,120,22,9); ctx.fill(); ctx.fillStyle="#6a7c98"; rrect(405,475,110,10,5); ctx.fill(); ctx.fillStyle="#4a5a74"; rrect(400,470,10,22,5); ctx.fill(); rrect(510,470,10,22,5); ctx.fill();
+  roundTable(468,512,22,"#7a5436");
+  drawPlant(40,300); drawPlant(530,300); drawPlant(40,560); drawPlant(300,300);
+
+  // pods
+  const ALLSEATS=[...ANALYST_SEATS,...PRINCIPAL_SEATS]; const occN=S.analysts+S.principals;
+  for(const b of POD_BLOCKS){ ctx.fillStyle="rgba(60,80,110,.16)"; rrect(b.x,b.y,b.w,b.h,10); ctx.fill(); }
+  // glass desks in FRONT (south) of each occupied seat
+  ALLSEATS.forEach((s,i)=>{ if(i<occN) glassSurface(s.x-29,s.y+5,58,26); });
+  // staff people (seated/wandering)
+  for(const a of S.staff){ if(a.role==="partner")continue; const facing=a.state==="sit"?"down":a.dir; const frame=a.state==="sit"?0:a.step; drawSprite(ctx,a.x,a.y,a.pal,facing,frame); }
+  // monitors on top, pushed forward so they clear the heads
+  ALLSEATS.forEach((s,i)=>{ if(i<occN) dualMonitors(s.x,s.y+7); });
+  // partners seated in offices
+  for(const a of S.staff){ if(a.role==="partner") drawSprite(ctx,a.x,a.y,a.pal,"down",0); }
+
+  // founder
+  if(S.founder){ const f=S.founder; drawSprite(ctx,f.x,f.y,f.pal,f.state==="waiting"?"down":f.dir,f.state==="waiting"?0:f.step);
+    if(f.state==="waiting"){ ctx.fillStyle="#0e1320cc"; rrect(f.x-46,f.y+18,92,15,5); ctx.fill(); ctx.fillStyle="#fff"; ctx.font="9px Inter"; ctx.textAlign="center"; ctx.fillText("founder",f.x,f.y+29); } }
+  // player
+  drawSprite(ctx,player.x,player.y,PAL_PLAYER,player.dir,player.moving?player.step:0);
+  ctx.fillStyle="#0e1320cc"; rrect(player.x-18,player.y+18,36,14,5); ctx.fill(); ctx.fillStyle="#fff"; ctx.font="9px Inter"; ctx.textAlign="center"; ctx.fillText("YOU",player.x,player.y+28);
+
+  const t=modal?null:nearest(); const pe=document.getElementById("prompt"); const founderReady=S.founder&&S.founder.state==="waiting";
+  if(t && !(t.id==="founder"&&!founderReady)){ pe.style.display="block"; pe.innerHTML=`<kbd>E</kbd> ${t.label}`+(t.id==="founder"&&S.pitch?` — ${S.pitch.name}`:""); } else pe.style.display="none";
+}
+
+/* ---------- HUD + loop ---------- */
+function hud(){ document.getElementById("hCap").textContent=M(S.capital);
+  document.getElementById("hDeals").textContent=`${S.deals.filter(d=>!["exited","failed"].includes(d.state)).length}/${S.slots}`;
+  document.getElementById("hExits").textContent=M(S.exits); document.getElementById("hScale").textContent=dealScale().toFixed(1)+"×";
+  document.getElementById("hDay").textContent=S.day; document.getElementById("hTeam").textContent=`${1+S.partners} partner${S.partners?"s":""} · ${S.principals} prin · ${S.analysts} ana`; }
+function toast(msg,kind){ const el=document.createElement("div"); el.className="toast"+(kind?" "+kind:""); el.textContent=msg; const box=document.getElementById("toasts"); box.appendChild(el); setTimeout(()=>el.remove(),4600); if(box.children.length>4)box.firstChild.remove(); }
+let last=performance.now();
+function loop(t){ const dt=Math.min(.05,(t-last)/1000); last=t; update(dt); draw(); hud(); requestAnimationFrame(loop); }
+toast("Welcome to Apex Ventures. A founder is walking in — meet them in the conference room (W).");
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
